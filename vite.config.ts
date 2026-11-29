@@ -1,5 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
+import adapter from "@sveltejs/adapter-static";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
@@ -18,7 +20,22 @@ function stripCrossorigin(): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [sveltekit(), stripCrossorigin()],
+  plugins: [
+    sveltekit({
+      // Tauri doesn't have a Node.js server to do proper SSR
+      // so we use adapter-static with a fallback to index.html to put the site in SPA mode
+      // See: https://svelte.dev/docs/kit/single-page-apps
+      // See: https://v2.tauri.app/start/frontend/sveltekit/ for more info
+      adapter: adapter({
+        fallback: "index.html",
+      }),
+      preprocess: vitePreprocess(),
+      // `$lib` was removed as a built-in in SvelteKit 3; keep the existing
+      // `$lib/...` imports working by aliasing it back to src/lib.
+      alias: { "$lib": "src/lib" },
+    }),
+    stripCrossorigin(),
+  ],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

@@ -1,8 +1,9 @@
 <script lang="ts">
   import "../app.css";
   import { onMount } from "svelte";
-  import { page } from "$app/stores";
-  import { goto } from "$app/navigation";
+  import { writable } from "svelte/store";
+  import { page } from "$app/state";
+  import { goto, afterNavigate } from "$app/navigation";
   import { status, lastError, initBackend, config, wsStatus, needsPairing, useLocalToken } from "$lib/services/backend";
   import { initChat, retryChatStream } from "$lib/services/chat";
   import { isTauriShell } from "$lib/services/shell";
@@ -51,7 +52,15 @@
     }
   }
 
-  $: currentPath = $page.url.pathname;
+  // `$app/state`'s `page` is runes-only reactive — a legacy `$:` statement would
+  // never update after the initial load. Mirror its url.pathname into a store and
+  // refresh it on mount + every navigation so the nav active state stays in sync.
+  const pathStore = writable(page.url.pathname);
+  afterNavigate(() => {
+    pathStore.set(page.url.pathname);
+  });
+
+  $: currentPath = $pathStore;
   $: isActive = (p: string) =>
     currentPath === p || (p !== "/chat" && currentPath.startsWith(p));
 </script>

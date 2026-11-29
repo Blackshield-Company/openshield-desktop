@@ -10,7 +10,7 @@
  * tool_start/tool_result, turn_done. Part of the Blackshield Company.
  */
 
-import { browser } from "$app/environment";
+import { browser } from "$app/env";
 import { writable } from "svelte/store";
 import type { HealthReport, WsEnvelope } from "./backend";
 

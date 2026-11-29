@@ -8,7 +8,7 @@
    */
   import { onMount, tick } from "svelte";
   import { goto } from "$app/navigation";
-  import { page } from "$app/stores";
+  import { page } from "$app/state";
   import {
     messages,
     currentSessionId,
@@ -51,7 +51,7 @@
 
   onMount(() => {
     initChat(); // idempotent — layout may have beaten us to it
-    const sid = $page.url.searchParams.get("session");
+    const sid = page.url.searchParams.get("session");
     if (sid && sid !== $currentSessionId) void resumeSession(sid);
   });
 
@@ -76,7 +76,7 @@
   async function onNewChat() {
     const r = await newSession();
     if (!r.success) return;
-    if ($page.url.pathname !== "/chat" || $page.url.searchParams.has("session")) {
+    if (page.url.pathname !== "/chat" || page.url.searchParams.has("session")) {
       await goto("/chat");
     }
   }

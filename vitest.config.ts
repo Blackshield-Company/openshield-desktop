@@ -10,7 +10,7 @@ export default defineConfig({
     conditions: ["browser"],
     alias: {
       $lib: path.resolve(__dirname, "src/lib"),
-      "$app/environment": path.resolve(__dirname, "tests/stubs/app-environment.ts"),
+      "$app/env": path.resolve(__dirname, "tests/stubs/app-environment.ts"),
     },
   },
   test: {

@@ -20,7 +20,7 @@
  * to "no saved connection", never a dead screen.
  */
 
-import { browser } from "$app/environment";
+import { browser } from "$app/env";
 import type { BackendConfig } from "./backend";
 
 export interface StoredConnection {
