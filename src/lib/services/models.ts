@@ -10,7 +10,7 @@
  * Part of the Blackshield Company.
  */
 
-import { browser } from "$app/environment";
+import { browser } from "$app/env";
 import { get, writable } from "svelte/store";
 import { getModels, type Result } from "./backend";
 

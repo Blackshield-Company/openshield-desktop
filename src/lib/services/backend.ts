@@ -15,7 +15,7 @@
  *    A 401 raises needsPairing so the UI can re-pair.
  */
 
-import { browser } from "$app/environment";
+import { browser } from "$app/env";
 import { writable, derived, get } from "svelte/store";
 import {
   mockMode,

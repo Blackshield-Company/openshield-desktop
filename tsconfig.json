@@ -1,5 +1,5 @@
 {
-  "extends": "./.svelte-kit/tsconfig.json",
+  "extends": "$app/tsconfig",
   "compilerOptions": {
     "allowJs": true,
     "checkJs": true,
@@ -10,7 +10,12 @@
     "sourceMap": true,
     "strict": true,
     "moduleResolution": "bundler"
-  }
+  },
+  // Scope the type-check to the app source and tests. The vendored reference
+  // configs (docs/reference) and the node-context build/test configs (which
+  // rely on node types no longer pulled in transitively) are not part of the
+  // app and are left out of the check.
+  "include": ["src", "tests"]
   // Path aliases are handled by https://svelte.dev/docs/kit/configuration#alias
   // except $lib which is handled by https://svelte.dev/docs/kit/configuration#files
   //
