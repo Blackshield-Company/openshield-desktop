@@ -77,8 +77,9 @@
           source = "live";
         }
       } else {
-        message = `Fix failed: ${r.error}`;
+        const error = r.error;
         await refresh();
+        message = `Fix failed: ${error}`;
       }
     } finally {
       fixing = false;
