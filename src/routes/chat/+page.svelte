@@ -59,7 +59,7 @@
     if (!input.trim() || $streaming || sendBusy) return;
     sendBusy = true;
     try {
-      const r = sendMessage(input);
+      const r = await sendMessage(input);
       if (r.success) {
         input = "";
         stick = true;

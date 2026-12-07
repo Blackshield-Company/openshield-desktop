@@ -66,7 +66,7 @@ describe("M5 model picker", () => {
 
       // 4) The chat frame carries the override — the mock records it on the
       //    user turn, proving the §4 envelope shape end to end.
-      const send = chat.sendMessage("hold the line");
+      const send = await chat.sendMessage("hold the line");
       expect(send.success).toBe(true);
       const history1 = mock.mockSessionHistory("sess-m5") as {
         messages: Record<string, unknown>[];
@@ -82,7 +82,7 @@ describe("M5 model picker", () => {
       await fireEvent.change(select!, { target: { value: "" } });
       expect(localStorage.getItem("openshield.model.sess-m5")).toBeNull();
       expect(models.selectedModelFor("sess-m5")).toBeNull();
-      const send2 = chat.sendMessage("default model turn");
+      const send2 = await chat.sendMessage("default model turn");
       expect(send2.success).toBe(true);
       const history2 = mock.mockSessionHistory("sess-m5") as {
         messages: Record<string, unknown>[];

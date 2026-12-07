@@ -93,6 +93,7 @@ let lastTarget = "";
 let idSeq = 0;
 /** Message id of the assistant message for the in-flight turn, if any. */
 let streamMsgId: string | null = null;
+let sendPending = false;
 
 function genId(prefix: string): string {
   idSeq += 1;
@@ -367,10 +368,10 @@ function ensureAssistantMessage(): void {
 // ── Public actions ───────────────────────────────────────────────────────
 
 /** Append a user message and kick off a streaming turn over the WS. */
-export function sendMessage(text: string): Result<null> {
+export async function sendMessage(text: string): Promise<Result<null>> {
   const trimmed = text.trim();
   if (!trimmed) return { success: false, error: "Nothing to send." };
-  if (get(streaming)) {
+  if (get(streaming) || sendPending) {
     return { success: false, error: "A turn is already in progress — abort it first." };
   }
   if (get(wsStatus) !== "connected" || !socket) {
@@ -379,39 +380,58 @@ export function sendMessage(text: string): Result<null> {
     return { success: false, error: err };
   }
 
-  let sid = get(currentSessionId);
-  if (!sid) {
-    sid = genId("sess");
-    currentSessionId.set(sid);
-  }
-
-  chatError.set(null);
-  perf.set(null);
-  streamMsgId = null;
-  messages.update((arr) => [
-    ...arr,
-    {
-      id: genId("m"),
-      role: "user",
-      blocks: [{ kind: "text", text: trimmed }],
-      createdAt: Date.now(),
-    },
-  ]);
-  streaming.set(true);
-
+  sendPending = true;
   try {
-    // Live `openshield serve` inbound shape: {type:"chat", session, message}.
-    // §4 optional `model` override: only when this session has a picker
-    // selection — absent means "the server's configured default".
-    const model = selectedModelFor(sid);
-    socket.send({ type: "chat", session: sid, message: trimmed, ...(model ? { model } : {}) });
-  } catch (e) {
-    streaming.set(false);
-    const err = e instanceof Error ? e.message : "Failed to send the message.";
-    chatError.set(err);
-    return { success: false, error: err };
+    let sid = get(currentSessionId);
+    if (!sid) {
+      const created = await createSession();
+      if (!created.success) {
+        const err = `Could not create a session: ${created.error}`;
+        chatError.set(err);
+        return { success: false, error: err };
+      }
+      sid = created.data.id;
+      currentSessionId.set(sid);
+      void refreshSessions();
+    }
+
+    const activeSocket = socket;
+    if (get(wsStatus) !== "connected" || !activeSocket) {
+      const err = "Chat stream is not connected — check the backend in Settings.";
+      chatError.set(err);
+      return { success: false, error: err };
+    }
+
+    chatError.set(null);
+    perf.set(null);
+    streamMsgId = null;
+    messages.update((arr) => [
+      ...arr,
+      {
+        id: genId("m"),
+        role: "user",
+        blocks: [{ kind: "text", text: trimmed }],
+        createdAt: Date.now(),
+      },
+    ]);
+    streaming.set(true);
+
+    try {
+      // Live `openshield serve` inbound shape: {type:"chat", session, message}.
+      // §4 optional `model` override: only when this session has a picker
+      // selection — absent means "the server's configured default".
+      const model = selectedModelFor(sid);
+      activeSocket.send({ type: "chat", session: sid, message: trimmed, ...(model ? { model } : {}) });
+    } catch (e) {
+      streaming.set(false);
+      const err = e instanceof Error ? e.message : "Failed to send the message.";
+      chatError.set(err);
+      return { success: false, error: err };
+    }
+    return { success: true, data: null };
+  } finally {
+    sendPending = false;
   }
-  return { success: true, data: null };
 }
 
 function clearActiveSession(sid: string) {
