@@ -14,8 +14,11 @@ import {
   normalizeAgents,
   normalizeCatalog,
   normalizeMcp,
+  normalizeServer,
+  normalizeStatus,
   normalizeTest,
   setActiveAgent,
+  setMcpToolEnabled,
   setToolEnabled,
   testMcpServer,
   updateMcpServer,
@@ -76,6 +79,72 @@ describe("toolbox normalizers", () => {
     expect(m?.servers[0]).toMatchObject({ name: "fs", command: "npx", args: ["-y"], envKeys: ["K"] });
     expect(m?.servers[1]).toMatchObject({ transport: "sse", enabled: false, headerKeys: ["Authorization"] });
     expect(JSON.stringify(m)).not.toContain("value");
+  });
+
+  it("maps live status and per-tool switches", () => {
+    const m = normalizeMcp({
+      enabled: true,
+      live: true,
+      servers: [
+        {
+          name: "fs",
+          enabled: true,
+          transport: "stdio",
+          command: "npx",
+          status: { state: "connected", error: null, tool_count: 2, attempts: 0, since_ms: 1700000000000, next_retry_ms: null },
+          tools: [
+            { name: "read_file", exposed_name: "read_file", description: "Read", enabled: true, key: "mcp:fs:read_file" },
+            { name: "terminal", exposed_name: "fs__terminal", description: "", enabled: false, key: "mcp:fs:terminal" },
+            { description: "no name" },
+          ],
+        },
+        {
+          name: "flaky",
+          enabled: true,
+          transport: "stdio",
+          command: "x",
+          status: { state: "error", error: "Failed to spawn MCP server: x", tool_count: 0, attempts: 3, since_ms: 5, next_retry_ms: 9 },
+          tools: [],
+        },
+      ],
+    });
+    expect(m?.live).toBe(true);
+    expect(m?.servers[0].status).toEqual({
+      state: "connected",
+      error: null,
+      toolCount: 2,
+      attempts: 0,
+      sinceMs: 1700000000000,
+      nextRetryMs: null,
+    });
+    expect(m?.servers[0].tools).toEqual([
+      { name: "read_file", exposedName: "read_file", description: "Read", enabled: true, key: "mcp:fs:read_file" },
+      { name: "terminal", exposedName: "fs__terminal", description: "", enabled: false, key: "mcp:fs:terminal" },
+    ]);
+    expect(m?.servers[1].status).toMatchObject({ state: "error", attempts: 3, nextRetryMs: 9 });
+    expect(m?.servers[1].status.error).toContain("Failed to spawn");
+  });
+
+  it("reads a server from before live status existed as stopped or disabled", () => {
+    const on = normalizeServer({ name: "a", enabled: true, transport: "stdio", command: "x" });
+    const off = normalizeServer({ name: "b", enabled: false, transport: "stdio", command: "x" });
+    expect(on?.status.state).toBe("stopped");
+    expect(off?.status.state).toBe("disabled");
+    expect(on?.tools).toEqual([]);
+    expect(normalizeMcp({ servers: [] })?.live).toBe(false);
+    // An unknown state from a newer server doesn't crash the screen.
+    expect(normalizeStatus({ state: "warping" }, true).state).toBe("stopped");
+  });
+
+  it("fills the deny-list key when an older server omits it", () => {
+    const s = normalizeServer({
+      name: "fs",
+      enabled: true,
+      transport: "stdio",
+      command: "x",
+      tools: [{ name: "read" }],
+    });
+    expect(s?.tools[0]).toMatchObject({ key: "mcp:fs:read", exposedName: "read", enabled: true });
   });
 
   it("maps test results and agent reports", () => {
@@ -155,6 +224,24 @@ describe("toolbox requests", () => {
     fetchMock.mockResolvedValue(jsonResponse({ deleted: "fs" }));
     expect((await deleteMcpServer("fs")).success).toBe(true);
     expect(lastCall().init.method).toBe("DELETE");
+  });
+
+  it("switches one MCP tool through its own route", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        name: "my fs",
+        enabled: true,
+        transport: "stdio",
+        command: "x",
+        status: { state: "connected", tool_count: 1 },
+        tools: [{ name: "read file", enabled: false, key: "mcp:my fs:read file" }],
+      }),
+    );
+    const r = await setMcpToolEnabled("my fs", "read file", false);
+    expect(lastCall().url.pathname).toBe("/api/v1/mcp/servers/my%20fs/tools/read%20file");
+    expect(lastCall().init.method).toBe("PUT");
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ enabled: false });
+    expect(r.success && r.data.tools[0].enabled).toBe(false);
   });
 
   it("selects an agent and clears with null", async () => {

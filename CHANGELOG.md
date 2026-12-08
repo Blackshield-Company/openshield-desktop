@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New chat sessions, including sessions opened by the first message, are created with `POST /api/v1/sessions` so they persist on the server. Sessions can be closed from the list with `DELETE /api/v1/sessions/:id`.
 - The doctor panel understands the live `/api/v1/doctor` report shape (`checks`, `healthy`/`warning`/`critical`) and shows `fixes_applied` after an authenticated `POST /api/v1/doctor/fix`.
 
+- The MCP tab shows each server's live connection state (connecting, connected, error with its message, retry countdown, tool count) from the core's connection pool and refreshes it while the tab is open; the **Test** button still does a one-off probe. Each connected server lists its tools with a switch per tool, stored as `mcp:<server>:<tool>` in `tools_disabled`. Needs a core with the live MCP pool (`feat/tools-mcp-api`); older cores show the saved settings without live status.
+
 ### Changed
 
 - CI runs `npm audit --audit-level=high`, `svelte-check`, Vitest, the frontend build, `cargo fmt --check`, `cargo check`, Clippy with warnings denied, `cargo test` for the Tauri crate, and a Linux `.deb` Tauri build.

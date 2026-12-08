@@ -21,6 +21,12 @@ function fakeServer() {
     ],
     plugins: [] as { name: string; description: string; path: string; interpreter: string; enabled: boolean }[],
     mcpEnabled: false,
+    /** The server keeps live connections (statuses are real). */
+    live: true,
+    /** Status overrides per server; default is connected (or disabled). */
+    liveStatus: {} as Record<string, Record<string, unknown>>,
+    serverTools: {} as Record<string, { name: string; description?: string }[]>,
+    disabledKeys: new Set<string>(),
     servers: [] as Record<string, unknown>[],
     secrets: {} as Record<string, Record<string, string>>,
     active: "openshield",
@@ -41,10 +47,33 @@ function fakeServer() {
       env?: Record<string, string | null>;
       headers?: Record<string, string | null>;
     };
-    return s.transport === "stdio"
-      ? { ...rest, env_keys: Object.keys(env ?? {}).sort() }
-      : { ...rest, header_keys: Object.keys(headers ?? {}).sort() };
+    const base =
+      s.transport === "stdio"
+        ? { ...rest, env_keys: Object.keys(env ?? {}).sort() }
+        : { ...rest, header_keys: Object.keys(headers ?? {}).sort() };
+    const name = s.name as string;
+    const known = state.serverTools[name] ?? [];
+    let status: Record<string, unknown>;
+    if (!state.mcpEnabled || s.enabled === false) {
+      status = { state: "disabled", tool_count: 0, attempts: 0 };
+    } else if (!state.live) {
+      status = { state: "stopped", tool_count: 0, attempts: 0 };
+    } else {
+      status = state.liveStatus[name] ?? { state: "connected", tool_count: known.length, attempts: 0, since_ms: 1 };
+    }
+    const tools =
+      status.state === "connected"
+        ? known.map((t) => ({
+            name: t.name,
+            exposed_name: t.name,
+            description: t.description ?? "",
+            enabled: !state.disabledKeys.has(`mcp:${name}:${t.name}`),
+            key: `mcp:${name}:${t.name}`,
+          }))
+        : [];
+    return { ...base, status, tools };
   };
+  const mcpBody = () => ({ enabled: state.mcpEnabled, live: state.live, servers: state.servers.map(view) });
   const handler = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
@@ -59,10 +88,24 @@ function fakeServer() {
       return json(tool);
     }
     if (p === "/api/v1/plugins") return json({ plugins: state.plugins, dirs: ["/home/me/.config/openshield/hooks"] });
-    if (p === "/api/v1/mcp" && method === "GET") return json({ enabled: state.mcpEnabled, servers: state.servers.map(view) });
+    if (p === "/api/v1/mcp" && method === "GET") return json(mcpBody());
     if (p === "/api/v1/mcp" && method === "PUT") {
       state.mcpEnabled = body.enabled;
-      return json({ enabled: state.mcpEnabled, servers: state.servers.map(view) });
+      return json(mcpBody());
+    }
+    const tm = p.match(/^\/api\/v1\/mcp\/servers\/([^/]+)\/tools\/([^/]+)$/);
+    if (tm && method === "PUT") {
+      const sname = decodeURIComponent(tm[1]);
+      const tname = decodeURIComponent(tm[2]);
+      const srv = state.servers.find((s) => s.name === sname);
+      if (!srv) return json({ error: `Unknown MCP server '${sname}'` }, 404);
+      if (!(state.serverTools[sname] ?? []).some((t) => t.name === tname)) {
+        return json({ error: `MCP server '${sname}' has no connected tool '${tname}'` }, 404);
+      }
+      const key = `mcp:${sname}:${tname}`;
+      if (body.enabled) state.disabledKeys.delete(key);
+      else state.disabledKeys.add(key);
+      return json(view(srv));
     }
     if (p === "/api/v1/mcp/servers" && method === "POST") {
       if (state.servers.some((s) => s.name === body.name)) return json({ error: "exists" }, 409);
@@ -276,6 +319,151 @@ describe("MCP panel", () => {
     await fireEvent.click(sw);
     await screen.findByRole("switch", { name: "Turn the MCP client off" });
     expect(server.state.mcpEnabled).toBe(true);
+  });
+});
+
+describe("MCP panel live status", () => {
+  function seed() {
+    server.state.mcpEnabled = true;
+    server.state.servers.push(
+      { name: "files", enabled: true, transport: "stdio", command: "npx", args: [], env: {} },
+      { name: "flaky", enabled: true, transport: "stdio", command: "nope", args: [], env: {} },
+      { name: "docs", enabled: false, transport: "sse", url: "https://mcp.example.com/sse", headers: {} },
+    );
+    server.state.serverTools.files = [
+      { name: "read_file", description: "Read a file" },
+      { name: "write_file", description: "Write a file" },
+    ];
+    server.state.liveStatus.flaky = {
+      state: "error",
+      error: "Failed to spawn MCP server: nope",
+      tool_count: 0,
+      attempts: 2,
+      since_ms: 1,
+      next_retry_ms: 2,
+    };
+  }
+
+  const card = (name: string) =>
+    screen.getAllByTestId("mcp-server").find((c) => within(c).queryByText(name, { selector: "strong" }))!;
+
+  it("shows each server's connection state, the last error and the tool count", async () => {
+    seed();
+    render(McpPanel);
+    await screen.findAllByTestId("mcp-server");
+    expect(within(card("files")).getByTestId("mcp-status").getAttribute("data-state")).toBe("connected");
+    expect(within(card("files")).getByTestId("mcp-status-line").textContent).toContain("2 tools");
+    expect(within(card("flaky")).getByTestId("mcp-status").getAttribute("data-state")).toBe("error");
+    expect(within(card("flaky")).getByTestId("mcp-status-error").textContent).toContain("Failed to spawn");
+    expect(within(card("flaky")).getByTestId("mcp-status-line").textContent).toContain("attempt 3");
+    expect(within(card("docs")).getByTestId("mcp-status").getAttribute("data-state")).toBe("disabled");
+    expect(screen.getByTestId("mcp-summary").textContent).toContain("1 connected");
+    // Only a connected server lists tools.
+    expect(within(card("files")).getAllByTestId("mcp-tool")).toHaveLength(2);
+    expect(within(card("flaky")).queryAllByTestId("mcp-tool")).toHaveLength(0);
+  });
+
+  it("says so when the server keeps no live connections", async () => {
+    seed();
+    server.state.live = false;
+    render(McpPanel);
+    await screen.findAllByTestId("mcp-server");
+    expect(within(card("files")).getByTestId("mcp-status").textContent).toContain("not running");
+    expect(within(card("files")).getByTestId("mcp-status-line").textContent).toContain("use Test");
+  });
+
+  it("switches one tool off and back on without touching the others", async () => {
+    seed();
+    render(McpPanel);
+    await screen.findAllByTestId("mcp-server");
+    const files = card("files");
+    await fireEvent.click(within(files).getByRole("switch", { name: "Disable tool write_file of files" }));
+    await waitFor(() =>
+      expect(
+        within(card("files")).getByRole("switch", { name: "Enable tool write_file of files" }).getAttribute("aria-checked"),
+      ).toBe("false"),
+    );
+    const put = calls("PUT", "/api/v1/mcp/servers/files/tools/write_file");
+    expect(put).toHaveLength(1);
+    expect(JSON.parse(String(put[0][1]?.body))).toEqual({ enabled: false });
+    expect(
+      within(card("files")).getByRole("switch", { name: "Disable tool read_file of files" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(server.state.disabledKeys.has("mcp:files:write_file")).toBe(true);
+
+    await fireEvent.click(within(card("files")).getByRole("switch", { name: "Enable tool write_file of files" }));
+    await waitFor(() => expect(server.state.disabledKeys.size).toBe(0));
+    await within(card("files")).findByRole("switch", { name: "Disable tool write_file of files" });
+  });
+
+  it("keeps the switch and shows the reason when a tool switch fails", async () => {
+    seed();
+    render(McpPanel);
+    await screen.findAllByTestId("mcp-server");
+    server.state.serverTools.files = []; // the server no longer offers it
+    await fireEvent.click(
+      within(card("files")).getByRole("switch", { name: "Disable tool read_file of files" }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("has no connected tool");
+    expect(
+      within(card("files")).getByRole("switch", { name: "Disable tool read_file of files" }).getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+
+  describe("polling", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("re-reads the live status every few seconds", async () => {
+      seed();
+      server.state.liveStatus.files = { state: "connecting", tool_count: 0, attempts: 0 };
+      render(McpPanel);
+      await screen.findAllByTestId("mcp-server");
+      expect(within(card("files")).getByTestId("mcp-status").getAttribute("data-state")).toBe("connecting");
+      const before = calls("GET", "/api/v1/mcp").length;
+
+      delete server.state.liveStatus.files; // it connected
+      await vi.advanceTimersByTimeAsync(4100);
+      await waitFor(() =>
+        expect(within(card("files")).getByTestId("mcp-status").getAttribute("data-state")).toBe("connected"),
+      );
+      expect(calls("GET", "/api/v1/mcp").length).toBeGreaterThan(before);
+      expect(within(card("files")).getAllByTestId("mcp-tool")).toHaveLength(2);
+    });
+
+    it("does not swap rows out from under an open form", async () => {
+      seed();
+      server.state.liveStatus.files = { state: "connecting", tool_count: 0, attempts: 0 };
+      render(McpPanel);
+      await screen.findAllByTestId("mcp-server");
+      await fireEvent.click(screen.getByRole("button", { name: "+ Add server" }));
+      const before = calls("GET", "/api/v1/mcp").length;
+      delete server.state.liveStatus.files;
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(calls("GET", "/api/v1/mcp").length).toBe(before);
+      expect(within(card("files")).getByTestId("mcp-status").getAttribute("data-state")).toBe("connecting");
+      // Closing the form lets the next tick through.
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await vi.advanceTimersByTimeAsync(4100);
+      await waitFor(() =>
+        expect(within(card("files")).getByTestId("mcp-status").getAttribute("data-state")).toBe("connected"),
+      );
+    });
+
+    it("stops polling when the tab is closed", async () => {
+      seed();
+      const view = render(McpPanel);
+      await screen.findAllByTestId("mcp-server");
+      view.unmount();
+      const before = calls("GET", "/api/v1/mcp").length;
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(calls("GET", "/api/v1/mcp").length).toBe(before);
+    });
   });
 });
 

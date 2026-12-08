@@ -1,9 +1,12 @@
 <script lang="ts">
   /**
    * MCP tab: the `[gateway.mcp]` master switch, every configured server
-   * with its own switch, live "Test" (connect + handshake + tools/list),
-   * and add / edit / remove. All reads and writes hit config.toml through
-   * the server; env and header values never come back to the app.
+   * with its own switch and its live connection status (kept by the
+   * server's MCP pool and re-read every few seconds), a switch for each
+   * tool a connected server offers, the one-off "Test" (connect +
+   * handshake + tools/list), and add / edit / remove. All reads and writes
+   * hit config.toml through the server; env and header values never come
+   * back to the app.
    */
   import { onMount } from "svelte";
   import Toggle from "./Toggle.svelte";
@@ -15,14 +18,22 @@
     updateMcpServer,
     deleteMcpServer,
     testMcpServer,
+    setMcpToolEnabled,
     type McpServer,
+    type McpStatus,
+    type McpServerTool,
     type McpServerInput,
     type McpTestResult,
   } from "$lib/services/toolbox";
   import { emptyForm, formFromServer, formToInput } from "$lib/services/mcpForm";
   import type { Result } from "$lib/services/backend";
 
+  /** How often live status is re-read while the tab is open. */
+  const POLL_MS = 4000;
+
   let enabled = false;
+  /** The server keeps live connections, so statuses are real. */
+  let live = false;
   let servers: McpServer[] = [];
   let loaded = false;
   /** At least one successful GET, so the switch reflects the server. */
@@ -36,6 +47,7 @@
   let editing: string | null = null; // server name, or "+new"
   let confirmRemove: string | null = null;
   let testing: string | null = null;
+  let toolBusy: string | null = null; // "<server>\u0000<tool>"
   let results: Record<string, McpTestResult> = {};
 
   async function refresh() {
@@ -44,6 +56,7 @@
       const r = await getMcp();
       if (r.success) {
         enabled = r.data.enabled;
+        live = r.data.live;
         servers = r.data.servers;
         error = null;
         loadOk = true;
@@ -56,6 +69,73 @@
     }
   }
 
+  /**
+   * Quiet re-read of the live status. Skipped while the user is mid-action
+   * (a form is open, a switch or test is in flight) so it never swaps a
+   * row out from under them, and while the window is hidden.
+   */
+  async function poll() {
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (!loadOk || loading || editing !== null) return;
+    if (masterBusy || rowBusy !== null || testing !== null || toolBusy !== null) return;
+    const r = await getMcp();
+    if (!r.success) return;
+    if (editing !== null || masterBusy || rowBusy !== null || toolBusy !== null) return;
+    enabled = r.data.enabled;
+    live = r.data.live;
+    servers = r.data.servers;
+  }
+
+  const STATE_LABEL: Record<McpStatus["state"], string> = {
+    connecting: "connecting",
+    connected: "connected",
+    error: "error",
+    disabled: "disabled",
+    stopped: "not running",
+  };
+
+  function stateTone(state: McpStatus["state"]): string | undefined {
+    if (state === "connected") return "ok";
+    if (state === "error") return "err";
+    if (state === "disabled") return "warn";
+    return undefined;
+  }
+
+  function statusLine(s: McpStatus): string {
+    switch (s.state) {
+      case "connected":
+        return `Connected · ${s.toolCount} tool${s.toolCount === 1 ? "" : "s"}`;
+      case "connecting":
+        return s.attempts > 0 ? `Connecting… (retry ${s.attempts})` : "Connecting…";
+      case "error":
+        return `Retrying (attempt ${s.attempts + 1})`;
+      case "stopped":
+        return "This server keeps no live connections; use Test to check it.";
+      default:
+        return "";
+    }
+  }
+
+  function toolKey(server: string, tool: string): string {
+    return `${server}\u0000${tool}`;
+  }
+
+  async function toggleTool(server: McpServer, tool: McpServerTool, next: boolean) {
+    if (toolBusy) return;
+    toolBusy = toolKey(server.name, tool.name);
+    error = null;
+    try {
+      const r = await setMcpToolEnabled(server.name, tool.name, next);
+      if (r.success) {
+        servers = servers.map((s) => (s.name === server.name ? r.data : s));
+      } else {
+        error = `Couldn't switch ${tool.name} ${next ? "on" : "off"}: ${r.error}`;
+      }
+    } finally {
+      toolBusy = null;
+    }
+  }
+
   async function toggleMaster(next: boolean) {
     masterBusy = true;
     error = null;
@@ -63,6 +143,7 @@
       const r = await setMcpEnabled(next);
       if (r.success) {
         enabled = r.data.enabled;
+        live = r.data.live;
         servers = r.data.servers;
       } else {
         error = `Couldn't switch MCP ${next ? "on" : "off"}: ${r.error}`;
@@ -162,7 +243,11 @@
     }
   }
 
-  onMount(() => void refresh());
+  onMount(() => {
+    void refresh();
+    const timer = setInterval(() => void poll(), POLL_MS);
+    return () => clearInterval(timer);
+  });
 </script>
 
 <section class="tb-panel" aria-label="MCP servers">
@@ -180,15 +265,17 @@
       />
     </header>
     <p class="tb-note">
-      Master switch (<code>[gateway.mcp] enabled</code>). When it is on, the harness connects every
-      enabled server below at startup and offers their tools to the model.
+      Master switch (<code>[gateway.mcp] enabled</code>). When it is on, the server keeps every
+      enabled server below connected, reconnects it if it drops, and offers its tools to the model.
     </p>
   </div>
 
   <div class="tb-bar">
-    <span class="tb-summary">
+    <span class="tb-summary" data-testid="mcp-summary">
       {servers.length} server{servers.length === 1 ? "" : "s"}{servers.length > 0
         ? `  ·  ${servers.filter((s) => s.enabled).length} enabled`
+        : ""}{live && servers.some((s) => s.status.state === "connected")
+        ? `  ·  ${servers.filter((s) => s.status.state === "connected").length} connected`
         : ""}
     </span>
     <span class="tb-spacer"></span>
@@ -255,12 +342,14 @@
             <header>
               <strong>{server.name}</strong>
               <span class="tb-chip">{server.transport}</span>
-              {#if !server.enabled}<span class="tb-chip" data-tone="warn">disabled</span>{/if}
-              {#if result}
-                <span class="tb-chip" data-tone={result.ok ? "ok" : "err"}>
-                  {result.ok ? "reachable" : "failed"}
-                </span>
-              {/if}
+              <span
+                class="tb-chip"
+                data-tone={stateTone(server.status.state)}
+                data-testid="mcp-status"
+                data-state={server.status.state}
+              >
+                {STATE_LABEL[server.status.state]}
+              </span>
               <span class="grow"></span>
               <Toggle
                 checked={server.enabled}
@@ -284,6 +373,40 @@
                   <span class="tb-chip raw">{key}</span>
                 {/each}
               </div>
+            {/if}
+
+            {#if statusLine(server.status)}
+              <p class="tb-note status" data-testid="mcp-status-line">{statusLine(server.status)}</p>
+            {/if}
+            {#if server.status.state === "error" && server.status.error}
+              <p class="tb-bad status" role="status" data-testid="mcp-status-error">
+                ✗ {server.status.error}
+              </p>
+            {/if}
+
+            {#if server.tools.length > 0}
+              <ul class="mcp-tools" aria-label={`Tools of ${server.name}`}>
+                {#each server.tools as tool (tool.name)}
+                  <li class:off={!tool.enabled} data-testid="mcp-tool">
+                    <div class="info">
+                      <code class="tb-mono name">{tool.name}</code>
+                      {#if tool.exposedName !== tool.name}
+                        <span class="tb-note">as {tool.exposedName}</span>
+                      {/if}
+                      {#if tool.description}
+                        <span class="tb-note desc">{tool.description}</span>
+                      {/if}
+                    </div>
+                    <Toggle
+                      checked={tool.enabled}
+                      busy={toolBusy === toolKey(server.name, tool.name)}
+                      disabled={toolBusy !== null && toolBusy !== toolKey(server.name, tool.name)}
+                      label={`${tool.enabled ? "Disable" : "Enable"} tool ${tool.name} of ${server.name}`}
+                      onToggle={(next) => void toggleTool(server, tool, next)}
+                    />
+                  </li>
+                {/each}
+              </ul>
             {/if}
 
             {#if result}
@@ -352,6 +475,54 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .status {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .mcp-tools {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+
+  .mcp-tools li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 7px 10px;
+  }
+
+  .mcp-tools li + li {
+    border-top: 1px solid var(--border);
+  }
+
+  .mcp-tools li.off .info {
+    opacity: 0.55;
+  }
+
+  .mcp-tools .info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+  }
+
+  .mcp-tools .name {
+    font-weight: 600;
+  }
+
+  .mcp-tools .desc {
+    flex-basis: 100%;
   }
 
   .keys {

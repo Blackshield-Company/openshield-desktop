@@ -9,6 +9,7 @@
  *   GET  /api/v1/mcp                    PUT /api/v1/mcp {enabled}
  *   POST /api/v1/mcp/servers            PUT|DELETE /api/v1/mcp/servers/:name
  *   POST /api/v1/mcp/servers/:name/test
+ *   PUT  /api/v1/mcp/servers/:name/tools/:tool {enabled}
  *   GET  /api/v1/agents                 PUT /api/v1/agents/active {id}
  *
  * There is deliberately no demo/mock data here: these screens change real
@@ -29,6 +30,8 @@ export interface ToolEntry {
   description: string;
   source: ToolSource | string;
   enabled: boolean;
+  /** Namespaced deny-list key (`mcp:<server>:<tool>`, `plugin:<name>`), when it has one. */
+  key?: string;
 }
 
 export interface ToolCatalog {
@@ -52,6 +55,37 @@ export interface PluginList {
 
 export type McpTransportKind = "stdio" | "sse";
 
+/**
+ * Live connection state kept by `openshield serve`'s MCP pool.
+ * `disabled`: switched off (server or master). `stopped`: should be running
+ * but the host keeps no live pool (older server or embedded host).
+ */
+export type McpLiveState = "connecting" | "connected" | "error" | "disabled" | "stopped";
+
+export interface McpStatus {
+  state: McpLiveState;
+  /** Last failure; kept while the pool retries. */
+  error: string | null;
+  toolCount: number;
+  /** Consecutive failed attempts since the last stable connection. */
+  attempts: number;
+  /** Unix ms of the last state change. */
+  sinceMs: number | null;
+  /** Unix ms of the next reconnect attempt (state "error"). */
+  nextRetryMs: number | null;
+}
+
+/** One tool a connected server offers, with its own on/off switch. */
+export interface McpServerTool {
+  name: string;
+  /** Name the model sees (prefixed `<server>__` when it would collide). */
+  exposedName: string;
+  description: string;
+  enabled: boolean;
+  /** Deny-list key `mcp:<server>:<tool>` in config `tools_disabled`. */
+  key: string;
+}
+
 export interface McpServer {
   name: string;
   enabled: boolean;
@@ -63,10 +97,15 @@ export interface McpServer {
   url: string;
   /** Saved header names (values are never sent to the client). */
   headerKeys: string[];
+  status: McpStatus;
+  /** Tools of a connected server (empty otherwise). */
+  tools: McpServerTool[];
 }
 
 export interface McpState {
   enabled: boolean;
+  /** True when the server keeps live connections (statuses are real). */
+  live: boolean;
   servers: McpServer[];
 }
 
@@ -183,6 +222,7 @@ export function normalizeCatalog(raw: unknown): ToolCatalog | null {
       description: str(e.description),
       source: str(e.source, "native"),
       enabled: e.enabled !== false,
+      key: typeof e.key === "string" ? e.key : undefined,
     });
   }
   return {
@@ -210,11 +250,56 @@ export function normalizePlugins(raw: unknown): PluginList | null {
   return { plugins, dirs: strList(o.dirs) };
 }
 
+const LIVE_STATES: readonly McpLiveState[] = [
+  "connecting",
+  "connected",
+  "error",
+  "disabled",
+  "stopped",
+];
+
+function num(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** A server from before live status existed reads as stopped (or disabled). */
+export function normalizeStatus(raw: unknown, enabled: boolean): McpStatus {
+  const o = obj(raw);
+  const state = LIVE_STATES.find((s) => s === o?.state) ?? (enabled ? "stopped" : "disabled");
+  return {
+    state,
+    error: typeof o?.error === "string" && o.error ? o.error : null,
+    toolCount: num(o?.tool_count) ?? 0,
+    attempts: num(o?.attempts) ?? 0,
+    sinceMs: num(o?.since_ms),
+    nextRetryMs: num(o?.next_retry_ms),
+  };
+}
+
+function normalizeServerTools(raw: unknown, server: string): McpServerTool[] {
+  if (!Array.isArray(raw)) return [];
+  const out: McpServerTool[] = [];
+  for (const t of raw) {
+    const e = obj(t);
+    if (!e || typeof e.name !== "string" || !e.name) continue;
+    out.push({
+      name: e.name,
+      exposedName: str(e.exposed_name, e.name),
+      description: str(e.description),
+      enabled: e.enabled !== false,
+      key: str(e.key, `mcp:${server}:${e.name}`),
+    });
+  }
+  return out;
+}
+
 export function normalizeServer(raw: unknown): McpServer | null {
   const e = obj(raw);
   if (!e || typeof e.name !== "string" || !e.name) return null;
   const transport: McpTransportKind = e.transport === "sse" ? "sse" : "stdio";
   return {
+    status: normalizeStatus(e.status, e.enabled !== false),
+    tools: normalizeServerTools(e.tools, e.name),
     name: e.name,
     enabled: e.enabled !== false,
     transport,
@@ -231,6 +316,7 @@ export function normalizeMcp(raw: unknown): McpState | null {
   if (!o || !Array.isArray(o.servers)) return null;
   return {
     enabled: o.enabled === true,
+    live: o.live === true,
     servers: o.servers.map(normalizeServer).filter((s): s is McpServer => s !== null),
   };
 }
@@ -344,6 +430,18 @@ export async function deleteMcpServer(name: string): Promise<Result<null>> {
 
 export async function testMcpServer(name: string): Promise<Result<McpTestResult>> {
   return shaped(await sendJson(`/api/v1/mcp/servers/${seg(name)}/test`, "POST"), normalizeTest);
+}
+
+/** Switch one tool of an MCP server on or off. Returns the refreshed server. */
+export async function setMcpToolEnabled(
+  server: string,
+  tool: string,
+  enabled: boolean,
+): Promise<Result<McpServer>> {
+  return shaped(
+    await sendJson(`/api/v1/mcp/servers/${seg(server)}/tools/${seg(tool)}`, "PUT", { enabled }),
+    normalizeServer,
+  );
 }
 
 export async function getAgents(): Promise<Result<AgentsReport>> {

@@ -46,7 +46,10 @@ export function emptyForm(): McpForm {
   };
 }
 
-export function formFromServer(server: McpServer): McpForm {
+/** The saved-config part of a server; live status and tools are not form fields. */
+export type McpServerConfigView = Omit<McpServer, "status" | "tools">;
+
+export function formFromServer(server: McpServerConfigView): McpForm {
   return {
     name: server.name,
     enabled: server.enabled,
