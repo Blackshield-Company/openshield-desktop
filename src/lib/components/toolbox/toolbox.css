@@ -1,0 +1,259 @@
+/*
+ * Shared styles for the tool manager panels (/tools). Same Black Steel /
+ * Synthwave variables as the rest of the app; class names are tb- prefixed
+ * so they never collide with page-scoped styles.
+ */
+
+.tb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.tb-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tb-bar .tb-spacer {
+  flex: 1;
+}
+
+.tb-summary {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.tb-err {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--err);
+  color: var(--text-strong);
+  border-radius: var(--radius);
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
+.tb-err button {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  color: var(--text-faint);
+}
+
+.tb-note {
+  color: var(--text-faint);
+  font-size: 12.5px;
+  margin: 0;
+}
+
+.tb-list {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+}
+
+.tb-group {
+  padding: 6px 14px;
+  background: var(--bg-inset);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.tb-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tb-list > .tb-row:last-child {
+  border-bottom: none;
+}
+
+.tb-row.off .tb-name,
+.tb-row.off .tb-desc {
+  opacity: 0.6;
+}
+
+.tb-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tb-name {
+  font-family: var(--font-mono);
+  color: var(--text-strong);
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.tb-desc {
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tb-chip {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-radius: 999px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+/* Names (tool names, env keys, roles) keep their real case. */
+.tb-chip.raw {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11px;
+}
+
+.tb-chip[data-tone="ok"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.tb-chip[data-tone="warn"] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.tb-chip[data-tone="err"] {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.tb-chip[data-tone="accent"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--text-faint);
+  padding: 28px 22px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+}
+
+.tb-empty h2 {
+  font-size: 15px;
+}
+
+.tb-empty p {
+  margin: 0;
+  max-width: 480px;
+  font-size: 13px;
+}
+
+.tb-empty code,
+.tb-note code {
+  font-size: 11.5px;
+}
+
+.tb-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tb-card.off {
+  border-style: dashed;
+}
+
+.tb-card.active {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.tb-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tb-card header strong {
+  color: var(--text-strong);
+  font-size: 14px;
+}
+
+.tb-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tb-actions button {
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+
+button.tb-danger {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+button.tb-danger:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--err);
+}
+
+.tb-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.tb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.tb-ok {
+  color: var(--ok);
+}
+
+.tb-bad {
+  color: var(--err);
+}
+
+.tb-search {
+  min-width: 180px;
+  flex: 1;
+  max-width: 320px;
+}

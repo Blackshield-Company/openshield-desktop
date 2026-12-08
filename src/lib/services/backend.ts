@@ -268,7 +268,29 @@ function authHeaders(c: BackendConfig): Record<string, string> {
   };
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<Result<T>> {
+export interface RequestOptions {
+  /**
+   * Put the server's `{"error": "..."}` message in the failure instead of
+   * the bare "HTTP <code> from <path>" (validation errors, 403 reasons).
+   */
+  errorDetail?: boolean;
+}
+
+/** Read `{"error": "..."}` from a failed response, if it has one. */
+async function errorMessage(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.json()) as { error?: unknown } | null;
+    return body && typeof body.error === "string" && body.error.trim() ? body.error.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function request<T>(
+  path: string,
+  init?: RequestInit,
+  opts?: RequestOptions,
+): Promise<Result<T>> {
   const c = get(config);
   try {
     const res = await fetch(`${baseHttp(c)}${path}`, {
@@ -285,7 +307,9 @@ export async function request<T>(path: string, init?: RequestInit): Promise<Resu
       return { success: false, error: PAIR_RATE_LIMIT_ERROR };
     }
     if (!res.ok) {
-      return { success: false, error: `HTTP ${res.status} from ${path}` };
+      const generic = `HTTP ${res.status} from ${path}`;
+      const detail = opts?.errorDetail ? await errorMessage(res) : null;
+      return { success: false, error: detail ? `${detail} (HTTP ${res.status})` : generic };
     }
     clearAuthFailure();
     const data = (await res.json()) as T;

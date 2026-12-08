@@ -24,6 +24,7 @@
     { path: "/sessions", label: "Sessions", icon: "sessions" },
     { path: "/approvals", label: "Approvals", icon: "approvals" },
     { path: "/swarm", label: "Swarm", icon: "swarm" },
+    { path: "/tools", label: "Tools", icon: "tool" },
     { path: "/memory", label: "Memory", icon: "memory" },
     { path: "/doctor", label: "Doctor", icon: "doctor" },
     { path: "/settings", label: "Settings", icon: "settings" },

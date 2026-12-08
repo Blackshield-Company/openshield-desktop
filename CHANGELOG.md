@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tools screen (`/tools`) with four tabs, backed by the core toolbox API (`feat/tools-mcp-api`): switch native, capability and plugin tools on or off; enable or disable hook plugins; add, edit, remove, toggle and test MCP servers (stdio or SSE), with env and header values write-only; pick the active agent persona and see swarm roles. Changes need the master token; demo mode and older cores get a clear empty state instead of placeholder data.
 - New chat sessions, including sessions opened by the first message, are created with `POST /api/v1/sessions` so they persist on the server. Sessions can be closed from the list with `DELETE /api/v1/sessions/:id`.
 - The doctor panel understands the live `/api/v1/doctor` report shape (`checks`, `healthy`/`warning`/`critical`) and shows `fixes_applied` after an authenticated `POST /api/v1/doctor/fix`.
 
