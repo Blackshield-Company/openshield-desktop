@@ -19,9 +19,13 @@
 //!    Both tray and autostart are `cfg(desktop)`-gated — Pocket (Android)
 //!    compiles neither.
 //!  - `read_local_token` (desktop only) reads
-//!    `~/.config/openshield/desktop.token` so the GUI can attach the bearer
+//!    `$XDG_CONFIG_HOME/openshield/desktop.token` (default
+//!    `~/.config/openshield/desktop.token`) so the GUI can attach the bearer
 //!    token `openshield serve` requires on every host, including loopback.
 
+// Only the desktop shell (tray, window focus) needs `Manager`; on Android it
+// would be an unused import.
+#[cfg(desktop)]
 use tauri::Manager;
 
 // ── Autostart (systemd --user, Linux) ─────────────────────────────────────
