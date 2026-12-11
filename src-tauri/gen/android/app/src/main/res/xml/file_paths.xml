@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only a dedicated cache subfolder is shareable. The app's files directory
+  holds the stored connection settings (including the bearer token), so it
+  must never be reachable through a content:// URI.
+-->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-  <files-path name="app_files" path="." />
-  <cache-path name="app_cache" path="." />
-  <external-files-path name="app_ext_files" path="." />
-  <external-cache-path name="app_ext_cache" path="." />
+  <cache-path name="shared" path="shared/" />
 </paths>

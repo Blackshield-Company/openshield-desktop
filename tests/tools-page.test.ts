@@ -163,7 +163,7 @@ function calls(method: string, path: string) {
 }
 
 describe("tools page", () => {
-  it("switches between the four sections", async () => {
+  it("switches between the sections", async () => {
     render(ToolsPage);
     expect(await screen.findByText("terminal")).toBeTruthy();
     await fireEvent.click(screen.getByRole("tab", { name: "Agents" }));
@@ -218,6 +218,20 @@ describe("tools panel", () => {
     expect(screen.getByRole("switch", { name: "Disable terminal" }).getAttribute("aria-checked")).toBe("true");
   });
 
+  it("shows the state the server kept when it differs from the click", async () => {
+    server.state.tools[1].enabled = false;
+    render(ToolsPanel);
+    const off = await screen.findByRole("switch", { name: "Enable web" });
+    // The server keeps "web" off (e.g. another setting also disables it).
+    server.handler.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({ name: "web", enabled: false }), { status: 200 }),
+    );
+    await fireEvent.click(off);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("web is still off");
+    expect(screen.getByRole("switch", { name: "Enable web" }).getAttribute("aria-checked")).toBe("false");
+  });
+
   it("filters tools by name or description", async () => {
     render(ToolsPanel);
     await screen.findByText("terminal");
@@ -228,6 +242,42 @@ describe("tools panel", () => {
 });
 
 describe("MCP panel", () => {
+  it("ignores a background poll that started before a switch was flipped", async () => {
+    server.state.mcpEnabled = true;
+    server.state.servers.push({ name: "files", enabled: true, transport: "stdio", command: "npx", args: ["-y", " ", ""], env: {} });
+    const intervals: (() => void)[] = [];
+    const realSetInterval = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms === 4000) intervals.push(fn);
+      return realSetInterval(() => {}, 1_000_000);
+    }) as typeof setInterval);
+    render(McpPanel);
+    const card = await screen.findByTestId("mcp-server");
+    expect(intervals).toHaveLength(1);
+
+    // The poll's GET is answered with the snapshot from *before* the switch.
+    const original = server.handler.getMockImplementation()!;
+    const stale = await original(new URL("http://127.0.0.1:9310/api/v1/mcp"), { method: "GET" });
+    const staleBody = await stale.text();
+    let release!: () => void;
+    server.handler.mockImplementationOnce(
+      () => new Promise<Response>((r) => (release = () => r(new Response(staleBody, { status: 200 })))),
+    );
+    intervals[0]();
+
+    await fireEvent.click(within(card).getByRole("switch", { name: "Disable server files" }));
+    await waitFor(() => expect(within(screen.getByTestId("mcp-server")).getByText("disabled")).toBeTruthy());
+    // The toggle kept the args exactly as saved (no trimming or dropping).
+    const put = calls("PUT", "/api/v1/mcp/servers/files");
+    expect(JSON.parse(String(put[0][1]?.body))).toMatchObject({ enabled: false, args: ["-y", " ", ""] });
+
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(screen.getByTestId("mcp-server")).getByText("disabled")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Enable server files" }).getAttribute("aria-checked")).toBe("false");
+    vi.restoreAllMocks();
+  });
+
   it("adds, tests, disables and removes a server", async () => {
     render(McpPanel);
     await screen.findByText("No MCP servers yet.");

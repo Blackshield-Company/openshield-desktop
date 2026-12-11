@@ -110,12 +110,52 @@ export function normalizeSwarm(raw: unknown): SwarmView {
     });
   }
 
-  const round = typeof obj.round === "number" ? obj.round : null;
+  // Live `openshield serve` sends `running: bool`, `cycles.completed` and a
+  // structured `consensus` object; the demo engine sends `status`, `round`
+  // and a consensus string. Both are accepted.
+  const cycles = (obj.cycles && typeof obj.cycles === "object" ? obj.cycles : {}) as Record<string, unknown>;
+  const status =
+    typeof obj.status === "string" && obj.status
+      ? obj.status
+      : typeof obj.running === "boolean"
+        ? obj.running
+          ? "running"
+          : "stopped"
+        : "unknown";
+  const round =
+    typeof obj.round === "number"
+      ? obj.round
+      : typeof cycles.completed === "number"
+        ? cycles.completed
+        : null;
   return {
-    status: String(obj.status ?? "unknown"),
+    status,
     round,
-    consensus: typeof obj.consensus === "string" && obj.consensus ? obj.consensus : null,
+    consensus: consensusText(obj.consensus),
     updatedAt: typeof obj.updated_at === "string" ? obj.updated_at : null,
     agents,
   };
+}
+
+/** A consensus string as-is, or the server's consensus object as text. */
+function consensusText(raw: unknown): string | null {
+  if (typeof raw === "string") return raw || null;
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Record<string, unknown>;
+  const entries = Array.isArray(c.entries) ? c.entries : [];
+  if (entries.length === 0) return null;
+  const num = (v: unknown) => (typeof v === "number" ? v : 0);
+  const lines = [
+    `${entries.length} proposal${entries.length === 1 ? "" : "s"}: ${num(c.approved)} approved, ` +
+      `${num(c.pending)} pending, ${num(c.rejected)} rejected`,
+  ];
+  for (const item of entries) {
+    if (!item || typeof item !== "object") continue;
+    const e = item as Record<string, unknown>;
+    const task = String(e.task ?? "").trim();
+    if (!task) continue;
+    const author = typeof e.author === "string" && e.author ? ` (${e.author})` : "";
+    lines.push(`- [${String(e.status ?? "pending")}] ${task}${author}`);
+  }
+  return lines.join("\n");
 }

@@ -49,6 +49,28 @@ export function emptyForm(): McpForm {
 /** The saved-config part of a server; live status and tools are not form fields. */
 export type McpServerConfigView = Omit<McpServer, "status" | "tools">;
 
+/**
+ * Body for flipping a server's on/off switch: everything else exactly as the
+ * server reported it. Going through the edit form would trim and drop args
+ * (`" "`, `""`) and rewrite the saved config. Saved env/header values are
+ * kept (`null` = keep).
+ */
+export function toggleInput(server: McpServerConfigView, enabled: boolean): McpServerInput {
+  const keep = (keys: string[]) =>
+    Object.fromEntries(keys.map((k) => [k, null])) as Record<string, string | null>;
+  if (server.transport === "sse") {
+    return { name: server.name, enabled, transport: "sse", url: server.url, headers: keep(server.headerKeys) };
+  }
+  return {
+    name: server.name,
+    enabled,
+    transport: "stdio",
+    command: server.command,
+    args: [...server.args],
+    env: keep(server.envKeys),
+  };
+}
+
 export function formFromServer(server: McpServerConfigView): McpForm {
   return {
     name: server.name,

@@ -59,6 +59,13 @@ handshake uses `?token=`. A missing or bad token is HTTP 401. Desktop reads
 `~/.config/openshield/desktop.token` when the host is local and no token is
 saved. Pocket pairs by pasting the `POST /api/v1/pair` payload (master token
 only; 429 if rate-limited). A rejected token shows a re-pair banner.
+Changing the host from localhost to another machine needs that machine's
+token (or pairing payload); the local master token is never sent to a new
+host. With `XDG_CONFIG_HOME` set, the local token is read from
+`$XDG_CONFIG_HOME/openshield/desktop.token`, matching the core.
+
+Auto-approve (yolo) agent runs from the Tools → Runs tab need the master
+token; a paired device gets a clear refusal.
 
 ## Develop
 
@@ -71,7 +78,9 @@ npm run build        # static build → build/
 ./scripts/build-android-apk.sh   # debug/self-signed Pocket APK
 ```
 
-The APK command needs a JDK 17 or 21, the Android SDK and NDK (`ANDROID_HOME`, default `~/Android/Sdk`), and the `aarch64-linux-android` Rust target. It does not publish a release.
+The APK command needs a JDK 17 or 21, the Android SDK and NDK (`ANDROID_HOME`, default `~/Android/Sdk`; `NDK_HOME` pointing at the NDK), and the `aarch64-linux-android` Rust target. It does not publish a release. Pass `--target aarch64` to build only the arm64 library (what most phones need, and much faster). Verified 2026-12-11 with Temurin JDK 21, build-tools 36, platform android-36 and NDK 29.0.14206865: `./scripts/build-android-apk.sh --target aarch64` produced `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk` (about 140 MB, debug-signed, arm64-v8a).
+
+Debug APKs allow cleartext HTTP so Pocket can reach a LAN `openshield serve`; release builds set `usesCleartextTraffic=false`. The app's data (including the saved token) is excluded from Android backups and device transfers.
 
 App icons come from the shared brand system ([docs/brand](docs/brand/README.md)).
 Regenerate them with:

@@ -210,7 +210,10 @@ export async function decideApproval(
  * never mean a silently missed security gate.
  */
 export async function refreshApprovals(): Promise<Result<number>> {
-  let r: Result<unknown[]>;
+  let r: Result<unknown>;
+  // Only approvals already shown before this request can be "gone"; one that
+  // arrives over the socket while the GET is in flight is not in its snapshot.
+  const knownBefore = new Set(get(pendingApprovals).map((a) => a.id));
   try {
     r = get(mockMode) ? { success: true, data: mockGetApprovals() } : await getApprovals();
   } catch (e) {
@@ -225,7 +228,25 @@ export async function refreshApprovals(): Promise<Result<number>> {
   }
 
   const raw = r.data;
-  const list = Array.isArray(raw) ? raw : [];
+  // Live `openshield serve` wraps the list: {approvals: [...], pending, ws_clients}.
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as Record<string, unknown>).approvals)
+      ? ((raw as Record<string, unknown>).approvals as unknown[])
+      : null;
+  if (list === null) {
+    const err = "Malformed approvals payload.";
+    approvalError.set(err);
+    return { success: false, error: err };
+  }
+  // The server is the source of truth: anything we still show as pending that
+  // it no longer lists was resolved elsewhere or timed out.
+  const live = new Set(
+    list
+      .map((item) => (item && typeof item === "object" ? String((item as Record<string, unknown>).id ?? "") : ""))
+      .filter(Boolean),
+  );
+  pendingApprovals.update((arr) => arr.filter((a) => live.has(a.id) || !knownBefore.has(a.id)));
   let added = 0;
   try {
     for (const item of list) {
