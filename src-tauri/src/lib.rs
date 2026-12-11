@@ -99,7 +99,7 @@ mod autostart {
                  \n\
                  [Install]\n\
                  WantedBy=default.target\n",
-                exe.display()
+                super::systemd_exec_quote(&exe.to_string_lossy())
             );
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)
@@ -156,16 +156,50 @@ fn set_autostart(enabled: bool) -> Result<serde_json::Value, String> {
     set_autostart_impl(enabled)
 }
 
+/// Quote a path for a systemd `ExecStart=` line: double quotes, with `\\`
+/// and `"` escaped and `%` / `$` doubled so systemd does not expand them.
+/// Without this, an install path with a space or `%` broke the unit.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn systemd_exec_quote(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 2);
+    out.push('"');
+    for c in path.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '%' => out.push_str("%%"),
+            '$' => out.push_str("$$"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 // ── Local serve token (desktop only) ─────────────────────────────────────
+
+/// `openshield serve`'s default token file: `$XDG_CONFIG_HOME/openshield/
+/// desktop.token` when that is an absolute path, else
+/// `~/.config/openshield/desktop.token` (core uses XDG paths on Linux and
+/// macOS).
+#[cfg_attr(not(desktop), allow(dead_code))]
+fn local_token_path(
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    let base = match xdg_config_home.filter(|x| std::path::Path::new(x).is_absolute()) {
+        Some(xdg) => std::path::PathBuf::from(xdg),
+        None => std::path::PathBuf::from(home.filter(|h| !h.is_empty())?).join(".config"),
+    };
+    Some(base.join("openshield").join("desktop.token"))
+}
 
 #[cfg(desktop)]
 #[tauri::command]
 fn read_local_token() -> Option<String> {
-    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
-    let path = std::path::PathBuf::from(home)
-        .join(".config")
-        .join("openshield")
-        .join("desktop.token");
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    let path = local_token_path(xdg.as_deref(), home.as_deref())?;
     let token = std::fs::read_to_string(path).ok()?.trim().to_string();
     if token.is_empty() {
         None
@@ -244,9 +278,7 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_store::Builder::default().build());
+    let builder = tauri::Builder::default().plugin(tauri_plugin_store::Builder::default().build());
 
     #[cfg(desktop)]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -275,4 +307,35 @@ pub fn run() {
     builder
         .run(tauri::generate_context!())
         .expect("error while running OpenShield Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exec_start_paths_are_quoted_for_systemd() {
+        assert_eq!(systemd_exec_quote("/usr/bin/app"), "\"/usr/bin/app\"");
+        assert_eq!(
+            systemd_exec_quote("/opt/My Apps/100%/a\"b$HOME\\x"),
+            "\"/opt/My Apps/100%%/a\\\"b$$HOME\\\\x\""
+        );
+    }
+
+    #[test]
+    fn local_token_path_follows_xdg_config_home() {
+        let p = local_token_path(Some("/x/cfg"), Some("/home/u")).unwrap();
+        assert_eq!(
+            p,
+            std::path::PathBuf::from("/x/cfg/openshield/desktop.token")
+        );
+        // A relative XDG_CONFIG_HOME is ignored, per the XDG spec.
+        let p = local_token_path(Some("rel"), Some("/home/u")).unwrap();
+        assert_eq!(
+            p,
+            std::path::PathBuf::from("/home/u/.config/openshield/desktop.token")
+        );
+        assert!(local_token_path(None, None).is_none());
+        assert!(local_token_path(None, Some("")).is_none());
+    }
 }

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Default capability for the OpenShield Desktop window",
   "windows": ["main"],
-  "permissions": ["core:default", "opener:default", "store:default"]
+  "permissions": ["core:default", "store:default"]
 }
