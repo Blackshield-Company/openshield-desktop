@@ -163,7 +163,7 @@ function calls(method: string, path: string) {
 }
 
 describe("tools page", () => {
-  it("switches between the four sections", async () => {
+  it("switches between the sections", async () => {
     render(ToolsPage);
     expect(await screen.findByText("terminal")).toBeTruthy();
     await fireEvent.click(screen.getByRole("tab", { name: "Agents" }));

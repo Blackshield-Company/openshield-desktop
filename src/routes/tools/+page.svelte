@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * /tools — tool manager (desktop 0.4): tools, plugins, MCP servers and
-   * agents, all backed by the server's real config.toml. No demo data: in
+   * /tools — tool manager (desktop 0.4): tools, plugins, MCP servers,
+   * agents and headless agent runs, all backed by the server's real
+   * config.toml and API. No demo data: in
    * Demo mode or while disconnected the page says so instead.
    */
   import "$lib/components/toolbox/toolbox.css";
@@ -13,19 +14,21 @@
   import PluginsPanel from "$lib/components/toolbox/PluginsPanel.svelte";
   import McpPanel from "$lib/components/toolbox/McpPanel.svelte";
   import AgentsPanel from "$lib/components/toolbox/AgentsPanel.svelte";
+  import AgentRunsPanel from "$lib/components/toolbox/AgentRunsPanel.svelte";
 
-  type Tab = "tools" | "plugins" | "mcp" | "agents";
+  type Tab = "tools" | "plugins" | "mcp" | "agents" | "runs";
   const TABS: { id: Tab; label: string }[] = [
     { id: "tools", label: "Tools" },
     { id: "plugins", label: "Plugins" },
     { id: "mcp", label: "MCP servers" },
     { id: "agents", label: "Agents" },
+    { id: "runs", label: "Runs" },
   ];
 
   let tab: Tab = "tools";
 
   function isTab(v: string | null): v is Tab {
-    return v === "tools" || v === "plugins" || v === "mcp" || v === "agents";
+    return v === "tools" || v === "plugins" || v === "mcp" || v === "agents" || v === "runs";
   }
 
   function choose(next: Tab) {
@@ -94,7 +97,7 @@
       <h2>Tools are out of reach.</h2>
       <p>
         Connect to an <code>openshield serve</code> backend in <a href="/settings">Settings</a> to
-        manage tools, plugins, MCP servers and agents.
+        manage tools, plugins, MCP servers, agents and agent runs.
       </p>
     </div>
   {:else}
@@ -105,8 +108,10 @@
         <PluginsPanel />
       {:else if tab === "mcp"}
         <McpPanel />
-      {:else}
+      {:else if tab === "agents"}
         <AgentsPanel />
+      {:else}
+        <AgentRunsPanel />
       {/if}
     </div>
   {/if}
