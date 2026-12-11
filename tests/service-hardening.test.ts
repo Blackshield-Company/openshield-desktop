@@ -111,13 +111,13 @@ describe("live server payload shapes", () => {
     const groups = normalizeModels({
       models: [
         { provider: "ollama", name: "llama3" },
-        { provider: "openai", name: "gpt-x" },
+        { provider: "remote", name: "big-model" },
         { provider: "ollama", name: "qwen" },
       ],
     });
     expect(groups).toEqual([
       { provider: "ollama", models: [{ id: "llama3", label: "llama3" }, { id: "qwen", label: "qwen" }] },
-      { provider: "openai", models: [{ id: "gpt-x", label: "gpt-x" }] },
+      { provider: "remote", models: [{ id: "big-model", label: "big-model" }] },
     ]);
   });
 
