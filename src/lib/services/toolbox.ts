@@ -157,6 +157,9 @@ export const MASTER_TOKEN_ERROR =
   "This device is paired with a limited token. Managing tools needs the desktop master token (~/.config/openshield/desktop.token).";
 export const UNSUPPORTED_ERROR =
   "This openshield server has no tool manager API yet. Update openshield to a build with /api/v1/tools/catalog.";
+/** Client-side limit for POST /mcp/servers/:name/test (server limit is 15 s). */
+export const MCP_TEST_TIMEOUT_MS = 25000;
+
 export const BAD_SHAPE_ERROR = "The server sent a response this app doesn't recognize.";
 
 /** A 403 from these routes always means "not the master token". */
@@ -178,6 +181,7 @@ async function sendJson(
   path: string,
   method: "POST" | "PUT" | "DELETE",
   body?: unknown,
+  timeoutMs?: number,
 ): Promise<Result<unknown>> {
   if (get(mockMode)) return { success: false, error: DEMO_MODE_ERROR };
   const init: RequestInit = { method };
@@ -185,7 +189,7 @@ async function sendJson(
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(body);
   }
-  const r = await request<unknown>(path, init, { errorDetail: true });
+  const r = await request<unknown>(path, init, { errorDetail: true, timeoutMs });
   if (r.success) return r;
   return { success: false, error: friendly(r.error) };
 }
@@ -388,9 +392,16 @@ export async function getToolCatalog(): Promise<Result<ToolCatalog>> {
   return shaped(await getJson("/api/v1/tools/catalog"), normalizeCatalog);
 }
 
-export async function setToolEnabled(name: string, enabled: boolean): Promise<Result<null>> {
+/**
+ * Switch a tool on/off. Resolves to the state the server reports afterwards,
+ * which can differ from the request (e.g. an MCP tool also switched off by its
+ * plain name stays off).
+ */
+export async function setToolEnabled(name: string, enabled: boolean): Promise<Result<boolean>> {
   const r = await sendJson(`/api/v1/tools/${seg(name)}`, "PUT", { enabled });
-  return r.success ? { success: true, data: null } : r;
+  if (!r.success) return r;
+  const reported = obj(r.data)?.enabled;
+  return { success: true, data: typeof reported === "boolean" ? reported : enabled };
 }
 
 export async function getPlugins(): Promise<Result<PluginList>> {
@@ -429,7 +440,11 @@ export async function deleteMcpServer(name: string): Promise<Result<null>> {
 }
 
 export async function testMcpServer(name: string): Promise<Result<McpTestResult>> {
-  return shaped(await sendJson(`/api/v1/mcp/servers/${seg(name)}/test`, "POST"), normalizeTest);
+  // The server allows a probe 15 s (first `npx` starts are slow); leave room.
+  return shaped(
+    await sendJson(`/api/v1/mcp/servers/${seg(name)}/test`, "POST", undefined, MCP_TEST_TIMEOUT_MS),
+    normalizeTest,
+  );
 }
 
 /** Switch one tool of an MCP server on or off. Returns the refreshed server. */

@@ -113,6 +113,17 @@ export function normalizeModels(raw: unknown): ModelGroup[] {
     groupsRaw = raw;
   } else if (raw && typeof raw === "object" && Array.isArray((raw as Record<string, unknown>).providers)) {
     groupsRaw = (raw as { providers: unknown[] }).providers;
+  } else if (raw && typeof raw === "object" && Array.isArray((raw as Record<string, unknown>).models)) {
+    // Live `openshield serve`: a flat {models: [{provider, name, ...}]} list.
+    // Group by provider, keeping the server's order.
+    const byProvider = new Map<string, unknown[]>();
+    for (const m of (raw as { models: unknown[] }).models) {
+      if (!m || typeof m !== "object") continue;
+      const provider = String((m as Record<string, unknown>).provider ?? "models");
+      if (!byProvider.has(provider)) byProvider.set(provider, []);
+      byProvider.get(provider)!.push(m);
+    }
+    groupsRaw = [...byProvider.entries()].map(([name, models]) => ({ name, models }));
   }
 
   const groups: ModelGroup[] = [];

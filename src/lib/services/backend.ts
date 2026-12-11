@@ -125,9 +125,20 @@ export const DEFAULT_PORT = 9310;
 
 export const UNAUTHORIZED_ERROR = "Unauthorized — re-pair with your OpenShield server";
 export const PAIR_RATE_LIMIT_ERROR = "Too many pairing attempts, wait a minute";
+export const RATE_LIMIT_ERROR = "The server is busy (too many requests); try again shortly";
 export const TOKEN_REQUIRED_ERROR = "A bearer token is required.";
+export const TOKEN_FOR_NEW_HOST_ERROR =
+  "Enter the token (or pairing payload) for the new host; this machine's local token is not sent to other hosts.";
 
+/** Health probe on loopback: fast-fail so the banner never hangs. */
 const LOCAL_TIMEOUT_MS = 1500;
+/** Health probe on a remote host. */
+const REMOTE_HEALTH_TIMEOUT_MS = 8000;
+/**
+ * Every other call: the server does real work (config writes that resync the
+ * MCP pool, doctor checks) that routinely takes longer than the probe.
+ */
+const DEFAULT_TIMEOUT_MS = 15000;
 
 function defaultConfig(): BackendConfig {
   return { host: DEFAULT_HOST, port: DEFAULT_PORT, token: "" };
@@ -209,6 +220,17 @@ export function saveConfig(next: BackendConfig): Result<null> {
   if (!next.token.trim()) {
     return { success: false, error: TOKEN_REQUIRED_ERROR };
   }
+  const prev = get(config);
+  if (
+    isLocalHost(prev.host) &&
+    !isLocalHost(host) &&
+    prev.token.trim() &&
+    prev.token.trim() === next.token.trim()
+  ) {
+    // The loopback token is this machine's master key; never send it over
+    // plain HTTP to another host just because only the host field changed.
+    return { success: false, error: TOKEN_FOR_NEW_HOST_ERROR };
+  }
   const clean: BackendConfig = { host, port: next.port, token: next.token.trim() };
   config.set(clean);
   hasSavedConnection.set(true);
@@ -274,6 +296,16 @@ export interface RequestOptions {
    * the bare "HTTP <code> from <path>" (validation errors, 403 reasons).
    */
   errorDetail?: boolean;
+  /** Abort after this many ms (default: 1.5 s health probe on loopback, else 15 s). */
+  timeoutMs?: number;
+}
+
+function timeoutFor(path: string, host: string, opts?: RequestOptions): number {
+  if (opts?.timeoutMs && opts.timeoutMs > 0) return opts.timeoutMs;
+  if (path === "/api/v1/health" || path.startsWith("/api/v1/health?")) {
+    return isLocalHost(host) ? LOCAL_TIMEOUT_MS : REMOTE_HEALTH_TIMEOUT_MS;
+  }
+  return DEFAULT_TIMEOUT_MS;
 }
 
 /** Read `{"error": "..."}` from a failed response, if it has one. */
@@ -296,15 +328,16 @@ export async function request<T>(
     const res = await fetch(`${baseHttp(c)}${path}`, {
       ...init,
       headers: { ...(init?.headers ?? {}), ...authHeaders(c) },
-      // Fast-fail on loopback — never leave the user staring at a spinner.
-      signal: AbortSignal.timeout(isLocalHost(c.host) ? LOCAL_TIMEOUT_MS : 8000),
+      // Fast-fail the loopback health probe; give real work time to finish.
+      signal: AbortSignal.timeout(timeoutFor(path, c.host, opts)),
     });
     if (res.status === 401) {
       markUnauthorized(path);
       return { success: false, error: UNAUTHORIZED_ERROR };
     }
     if (res.status === 429) {
-      return { success: false, error: PAIR_RATE_LIMIT_ERROR };
+      const isPair = path === "/api/v1/pair";
+      return { success: false, error: isPair ? PAIR_RATE_LIMIT_ERROR : RATE_LIMIT_ERROR };
     }
     if (!res.ok) {
       const generic = `HTTP ${res.status} from ${path}`;
@@ -344,11 +377,12 @@ export async function checkHealth(): Promise<Result<HealthReport>> {
 }
 
 export async function getDoctor(): Promise<Result<DoctorReport>> {
-  return request<DoctorReport>("/api/v1/doctor");
+  return request<DoctorReport>("/api/v1/doctor", undefined, { timeoutMs: 30000 });
 }
 
 export async function fixDoctor(): Promise<Result<unknown>> {
-  return request<unknown>("/api/v1/doctor/fix", { method: "POST" });
+  // Fix runs every check twice (before and after); allow a minute.
+  return request<unknown>("/api/v1/doctor/fix", { method: "POST" }, { timeoutMs: 60000 });
 }
 
 export async function getSessions(): Promise<Result<unknown[]>> {
@@ -395,9 +429,9 @@ export async function getSessionHistory(id: string): Promise<Result<unknown>> {
   return request<unknown>(`/api/v1/sessions/${encodeURIComponent(id)}`);
 }
 
-export async function getApprovals(): Promise<Result<unknown[]>> {
+export async function getApprovals(): Promise<Result<unknown>> {
   if (get(mockMode)) return { success: true, data: mockGetApprovals() };
-  return request<unknown[]>("/api/v1/approvals");
+  return request<unknown>("/api/v1/approvals");
 }
 
 /** Wire decisions per §3.1: approve | reject | approve_always. */

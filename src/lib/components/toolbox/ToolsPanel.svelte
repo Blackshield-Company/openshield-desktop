@@ -47,7 +47,10 @@
     try {
       const r = await setToolEnabled(tool.name, next);
       if (r.success) {
-        tools = tools.map((t) => (t.name === tool.name ? { ...t, enabled: next } : t));
+        tools = tools.map((t) => (t.name === tool.name ? { ...t, enabled: r.data } : t));
+        if (r.data !== next) {
+          error = `${tool.name} is still ${r.data ? "on" : "off"} (another setting keeps it that way).`;
+        }
       } else {
         error = `Couldn't turn ${tool.name} ${next ? "on" : "off"}: ${r.error}`;
       }

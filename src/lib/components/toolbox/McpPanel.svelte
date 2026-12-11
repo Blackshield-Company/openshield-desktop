@@ -25,7 +25,7 @@
     type McpServerInput,
     type McpTestResult,
   } from "$lib/services/toolbox";
-  import { emptyForm, formFromServer, formToInput } from "$lib/services/mcpForm";
+  import { emptyForm, formFromServer, toggleInput } from "$lib/services/mcpForm";
   import type { Result } from "$lib/services/backend";
 
   /** How often live status is re-read while the tab is open. */
@@ -49,8 +49,11 @@
   let testing: string | null = null;
   let toolBusy: string | null = null; // "<server>\u0000<tool>"
   let results: Record<string, McpTestResult> = {};
+  /** Bumped by every change; a poll started before a change is discarded. */
+  let changeSeq = 0;
 
   async function refresh() {
+    changeSeq += 1;
     loading = true;
     try {
       const r = await getMcp();
@@ -78,9 +81,13 @@
     if (typeof document !== "undefined" && document.hidden) return;
     if (!loadOk || loading || editing !== null) return;
     if (masterBusy || rowBusy !== null || testing !== null || toolBusy !== null) return;
+    const seq = changeSeq;
     const r = await getMcp();
     if (!r.success) return;
     if (editing !== null || masterBusy || rowBusy !== null || toolBusy !== null) return;
+    // Anything that changed the list while this read was in flight is newer
+    // than the read: drop the stale snapshot instead of flipping it back.
+    if (seq !== changeSeq) return;
     enabled = r.data.enabled;
     live = r.data.live;
     servers = r.data.servers;
@@ -123,6 +130,7 @@
   async function toggleTool(server: McpServer, tool: McpServerTool, next: boolean) {
     if (toolBusy) return;
     toolBusy = toolKey(server.name, tool.name);
+    changeSeq += 1;
     error = null;
     try {
       const r = await setMcpToolEnabled(server.name, tool.name, next);
@@ -138,6 +146,7 @@
 
   async function toggleMaster(next: boolean) {
     masterBusy = true;
+    changeSeq += 1;
     error = null;
     try {
       const r = await setMcpEnabled(next);
@@ -155,15 +164,11 @@
 
   async function toggleServer(server: McpServer, next: boolean) {
     if (rowBusy) return;
-    const built = formToInput({ ...formFromServer(server), enabled: next });
-    if (!built.success) {
-      error = built.error;
-      return;
-    }
     rowBusy = server.name;
+    changeSeq += 1;
     error = null;
     try {
-      const r = await updateMcpServer(server.name, built.data);
+      const r = await updateMcpServer(server.name, toggleInput(server, next));
       if (r.success) {
         servers = servers.map((s) => (s.name === server.name ? r.data : s));
       } else {
@@ -179,6 +184,7 @@
   }
 
   async function submitNew(input: McpServerInput): Promise<Result<unknown>> {
+    changeSeq += 1;
     const r = await createMcpServer(input);
     if (r.success) {
       servers = [...servers, r.data];
@@ -190,6 +196,7 @@
 
   function submitEdit(original: string) {
     return async (input: McpServerInput): Promise<Result<unknown>> => {
+      changeSeq += 1;
       const r = await updateMcpServer(original, input);
       if (r.success) {
         servers = servers.map((s) => (s.name === original ? r.data : s));
@@ -210,6 +217,7 @@
       return;
     }
     rowBusy = server.name;
+    changeSeq += 1;
     error = null;
     try {
       const r = await deleteMcpServer(server.name);

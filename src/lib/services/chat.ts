@@ -94,6 +94,12 @@ let idSeq = 0;
 /** Message id of the assistant message for the in-flight turn, if any. */
 let streamMsgId: string | null = null;
 let sendPending = false;
+/**
+ * Bumped whenever the active session changes (new, resume, close). Async
+ * actions capture it and give up if it moved while they awaited, so a slow
+ * response never lands in the session the user switched to.
+ */
+let sessionEpoch = 0;
 
 function genId(prefix: string): string {
   idSeq += 1;
@@ -384,10 +390,19 @@ export async function sendMessage(text: string): Promise<Result<null>> {
   try {
     let sid = get(currentSessionId);
     if (!sid) {
+      const epoch = sessionEpoch;
       const created = await createSession();
       if (!created.success) {
         const err = `Could not create a session: ${created.error}`;
         chatError.set(err);
+        return { success: false, error: err };
+      }
+      if (epoch !== sessionEpoch || get(currentSessionId) !== null) {
+        // The user opened or started another session meanwhile: don't
+        // hijack it with this message.
+        const err = "The session changed while sending; the message was not sent.";
+        chatError.set(err);
+        void refreshSessions();
         return { success: false, error: err };
       }
       sid = created.data.id;
@@ -435,6 +450,7 @@ export async function sendMessage(text: string): Promise<Result<null>> {
 }
 
 function clearActiveSession(sid: string) {
+  sessionEpoch += 1;
   currentSessionId.set(sid);
   messages.set([]);
   streaming.set(false);
@@ -463,6 +479,7 @@ export async function closeSession(id: string): Promise<Result<null>> {
   }
   sessions.update((list) => list.filter((s) => s.id !== id));
   if (get(currentSessionId) === id) {
+    sessionEpoch += 1;
     currentSessionId.set(null);
     messages.set([]);
     streaming.set(false);
@@ -474,7 +491,12 @@ export async function closeSession(id: string): Promise<Result<null>> {
 
 /** Load a session's history and make it current. */
 export async function resumeSession(id: string): Promise<Result<null>> {
+  const epoch = ++sessionEpoch;
   const r = await getSessionHistory(id);
+  if (epoch !== sessionEpoch) {
+    // A later click (or new/close) won; this history is no longer wanted.
+    return { success: false, error: "Superseded by a newer session switch." };
+  }
   if (!r.success) {
     chatError.set(`Could not load session: ${r.error}`);
     return { success: false, error: r.error };
